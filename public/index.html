@@ -1,0 +1,221 @@
+<!DOCTYPE html>
+<html>
+<head>
+    <title>TikTok Live Bot</title>
+    <meta charset="UTF-8">
+    <style>
+        body {
+            font-family: Arial, sans-serif;
+            max-width: 800px;
+            margin: 0 auto;
+            padding: 20px;
+            background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
+            min-height: 100vh;
+            color: white;
+        }
+        .container {
+            background: rgba(255,255,255,0.95);
+            padding: 30px;
+            border-radius: 15px;
+            box-shadow: 0 10px 30px rgba(0,0,0,0.3);
+            color: #333;
+        }
+        h1 {
+            color: #fe2c55;
+            text-align: center;
+        }
+        .btn {
+            display: inline-block;
+            padding: 15px 30px;
+            background: #fe2c55;
+            color: white;
+            text-decoration: none;
+            border-radius: 8px;
+            font-size: 18px;
+            border: none;
+            cursor: pointer;
+            margin: 10px 0;
+        }
+        .btn:hover {
+            background: #e91e45;
+        }
+        .btn-secondary {
+            background: #25f4ee;
+            color: #333;
+        }
+        input[type="text"] {
+            width: 100%;
+            padding: 15px;
+            font-size: 16px;
+            border: 2px solid #ddd;
+            border-radius: 8px;
+            margin: 10px 0;
+            box-sizing: border-box;
+        }
+        #comments {
+            background: #f5f5f5;
+            padding: 20px;
+            border-radius: 8px;
+            max-height: 400px;
+            overflow-y: auto;
+            margin-top: 20px;
+        }
+        .comment {
+            padding: 10px;
+            border-bottom: 1px solid #ddd;
+        }
+        .username {
+            font-weight: bold;
+            color: #fe2c55;
+        }
+        .status {
+            padding: 10px;
+            border-radius: 5px;
+            margin: 10px 0;
+        }
+        .status.connected {
+            background: #d4edda;
+            color: #155724;
+        }
+        .status.disconnected {
+            background: #f8d7da;
+            color: #721c24;
+        }
+        .status.connecting {
+            background: #fff3cd;
+            color: #856404;
+        }
+    </style>
+</head>
+<body>
+    <div class="container">
+        <h1>🎵 TikTok Live Bot</h1>
+        
+        <div id="login-section">
+            <h3>Ingresa tu username de TikTok:</h3>
+            <input type="text" id="my-username" placeholder="Tu username de TikTok">
+            <button class="btn" onclick="login()">Entrar</button>
+        </div>
+        
+        <div id="main-section" style="display: none;">
+            <p>✅ Conectado como: <strong id="display-user"></strong></p>
+            <div id="status" class="status disconnected">No conectado a ningún live</div>
+            
+            <h3>Conectar a un Live</h3>
+            <input type="text" id="streamer-username" placeholder="Username del streamer (ej: tiktokuser)">
+            <button class="btn" onclick="connectToLive()">Conectar al Live</button>
+            <button class="btn btn-secondary" onclick="disconnectFromLive()">Desconectar</button>
+            
+            <div id="comments">
+                <p>Los comentarios aparecerán aquí...</p>
+            </div>
+            
+            <br>
+            <button class="btn btn-secondary" onclick="logout()">Cerrar Sesión</button>
+        </div>
+    </div>
+    
+    <script>
+        const API_URL = 'http://localhost:3000';
+        let eventSource;
+        let currentUser = localStorage.getItem('tiktok_user');
+        
+        if (currentUser) {
+            showMainSection();
+        }
+        
+        function login() {
+            const username = document.getElementById('my-username').value.trim();
+            if (!username) {
+                alert('Por favor ingresa tu username');
+                return;
+            }
+            currentUser = username;
+            localStorage.setItem('tiktok_user', username);
+            showMainSection();
+        }
+        
+        function showMainSection() {
+            document.getElementById('login-section').style.display = 'none';
+            document.getElementById('main-section').style.display = 'block';
+            document.getElementById('display-user').textContent = currentUser;
+        }
+        
+        function logout() {
+            disconnectFromLive();
+            localStorage.removeItem('tiktok_user');
+            currentUser = null;
+            document.getElementById('login-section').style.display = 'block';
+            document.getElementById('main-section').style.display = 'none';
+        }
+        
+        async function connectToLive() {
+            const streamer = document.getElementById('streamer-username').value.trim();
+            if (!streamer) {
+                alert('Por favor ingresa el username del streamer');
+                return;
+            }
+            
+            const statusEl = document.getElementById('status');
+            statusEl.className = 'status connecting';
+            statusEl.textContent = 'Conectando a ' + streamer + '...';
+            
+            try {
+                const response = await fetch(API_URL + '/connect/' + streamer, {
+                    method: 'POST',
+                    credentials: 'include',
+                    headers: {
+                        'Content-Type': 'application/json',
+                        'X-User': currentUser
+                    }
+                });
+                
+                const data = await response.json();
+                
+                if (data.success) {
+                    statusEl.className = 'status connected';
+                    statusEl.textContent = '✅ Conectado a: ' + streamer;
+                    document.getElementById('comments').innerHTML = '';
+                    
+                    // Escuchar comentarios via SSE
+                    if (eventSource) eventSource.close();
+                    eventSource = new EventSource(API_URL + '/stream/' + streamer + '?user=' + currentUser);
+                    
+                    eventSource.onmessage = function(e) {
+                        const data = JSON.parse(e.data);
+                        const commentDiv = document.createElement('div');
+                        commentDiv.className = 'comment';
+                        commentDiv.innerHTML = '<span class="username">' + data.username + ':</span> ' + data.comment;
+                        document.getElementById('comments').prepend(commentDiv);
+                    };
+                    
+                    eventSource.onerror = function() {
+                        statusEl.className = 'status disconnected';
+                        statusEl.textContent = '❌ Error de conexión';
+                    };
+                } else {
+                    statusEl.className = 'status disconnected';
+                    statusEl.textContent = '❌ Error: ' + data.error;
+                }
+            } catch (error) {
+                statusEl.className = 'status disconnected';
+                statusEl.textContent = '❌ Error: ' + error.message;
+            }
+        }
+        
+        function disconnectFromLive() {
+            if (eventSource) {
+                eventSource.close();
+                eventSource = null;
+            }
+            document.getElementById('status').className = 'status disconnected';
+            document.getElementById('status').textContent = 'Desconectado';
+            
+            fetch(API_URL + '/disconnect', {
+                method: 'POST',
+                headers: { 'X-User': currentUser }
+            }).catch(() => {});
+        }
+    </script>
+</body>
+</html>
